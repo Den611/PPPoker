@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -18,8 +19,20 @@ typedef struct {
     char hand[2][3];
 } States;
 
+// Probabilities for the player with known cards, each in [0, 1].
+typedef struct {
+    double win;
+    double tie;
+    double loss;
+} Odds;
+
 #define FULL_DECK ((1ULL << 52) - 1)
 #define SIMULATIONS 100000
+#define PLAYER_COUNT 4  
+#define MAX_PLAYERS ((52 - 5) / 2)
+#define TEMP_DOWN 0.02
+#define TEMP_UP 0.05
+#define ITERATIONS 100
 
 #define START_STATE { \
     .flop  = { "??", "??", "??" }, \
@@ -37,44 +50,80 @@ static const char *DECK[52] = {
 
 int counter = 0;
 
-void start(States *game, char *cards[], int position);
-void add_card_to_state(States *game, char *cards[], int position);
+void add_card_to_state(States *game, const char *cards[], int position);
 void print_state(States *game);
 int card_to_index(const char *card);
-void calculate_odds(uint64_t base_deck, const int known_cards[], int position);
+bool calculate_odds(const char *cards[], int position, int player_count, Odds *odds); // Было void
 uint32_t evaluate_7cards(const int cards[7]);
+double start(const char *cards[], int position);
+
+
 
 int main(void) {
     srand((unsigned int)time(NULL));
 
-    States game = START_STATE;
-    start(&game, (char *[]){"Ah", "Kh"}, HAND_PREFLOP);
-    start(&game, (char *[]){"Ah", "Kh", "2d", "3c", "4h"}, FLOP);
-    start(&game, (char *[]){"Ah", "Kh", "2d", "3c", "4h", "5s"}, TURN);
-    start(&game, (char *[]){"Ah", "Kh", "2d", "3c", "4h", "5s", "6d"}, RIVER);
+    int deck_indices[52];
+    for (int c = 0; c < 52; c++) {
+        deck_indices[c] = c;
+    }
+
+    const int stage_counts[4] = {HAND_PREFLOP, FLOP, TURN, RIVER}; // Stages: 2, 5, 6, 7 cards
+
+    for (int i = 0; i < ITERATIONS; i++) {
+        printf("\n Iteration: %d \n", i + 1);
+
+        int position = stage_counts[rand() % 4];
+
+        // Shuffle cards
+        const char *cards[7];
+        for (int j = 0; j < position; j++) {
+            int r = j + rand() % (52 - j);
+            int temp = deck_indices[j];
+            deck_indices[j] = deck_indices[r];
+            deck_indices[r] = temp;
+
+            cards[j] = DECK[deck_indices[j]];
+        }
+
+        printf("Stage (%d cards): ", position);
+        for (int j = 0; j < position; j++) {
+            printf("%s ", cards[j]);
+        }
+        printf("\t");
+
+        double win_rate = start(cards, position);
+        // printf("Win probability: %.2f%%\n", win_rate * 100.0);
+
+        if (win_rate < (1.0/PLAYER_COUNT)-TEMP_DOWN) {
+            printf("Folt. %lf \n", win_rate);
+        } else if (win_rate >= 0.9-TEMP_DOWN) {
+            printf("ALL IN!!!!!!. %lf \n", win_rate);
+        } else if (win_rate > (1.0/PLAYER_COUNT)+TEMP_UP) {
+            printf("Raise. %lf \n", win_rate);
+        }else {
+            printf("Call. %lf \n", win_rate);
+        }
+    }
 
     return 0;
 }
 
-void start(States *game, char *cards[], int position) {
-    add_card_to_state(game, cards, position);
-    print_state(game);
 
-    uint64_t deck = FULL_DECK;
-    int known_cards[7] = {-1, -1, -1, -1, -1, -1, -1};
-
-    for (int i = 0; i < position; i++) {
-        int index = card_to_index(cards[i]);
-        known_cards[i] = index;
-        if (index != -1) {
-            deck &= ~(1ULL << index);
-        }
+double start(const char *cards[], int position) {
+    Odds odds = {0};
+    if (!calculate_odds(cards, position, PLAYER_COUNT, &odds)) {
+        printf("ERROR!\n");
+        return -1.0;
     }
 
-    calculate_odds(deck, known_cards, position);
+    printf("Win: %.2f%% | Tie: %.2f%% | Loss: %.2f%%\n",
+           odds.win * 100.0, odds.tie * 100.0, odds.loss * 100.0);
+
+    return odds.win;
 }
 
-void add_card_to_state(States *game, char *cards[], int position) {
+
+void add_card_to_state(States *game, const char *cards[], int position) {
     for (int i = 0; i < position; i++) {
         if (i < 2) {
             strncpy(game->hand[i], cards[i], 2);
@@ -93,36 +142,11 @@ void add_card_to_state(States *game, char *cards[], int position) {
 }
 
 int card_to_index(const char *card) {
-    if (!card || card[0] == '?') return -1;
-
-    int rank = -1;
-    switch (card[0]) {
-        case 'A': rank = 0;  break;
-        case 'K': rank = 1;  break;
-        case 'Q': rank = 2;  break;
-        case 'J': rank = 3;  break;
-        case 'T': rank = 4;  break;
-        case '9': rank = 5;  break;
-        case '8': rank = 6;  break;
-        case '7': rank = 7;  break;
-        case '6': rank = 8;  break;
-        case '5': rank = 9;  break;
-        case '4': rank = 10; break;
-        case '3': rank = 11; break;
-        case '2': rank = 12; break;
-        default: return -1;
+    if (!card) return -1;
+    for (int i = 0; i < 52; i++) {
+        if (strcmp(card, DECK[i]) == 0) return i;
     }
-
-    int suit = -1;
-    switch (card[1]) {
-        case 'h': suit = 0; break;
-        case 'd': suit = 1; break;
-        case 'c': suit = 2; break;
-        case 's': suit = 3; break;
-        default: return -1;
-    }
-
-    return suit * 13 + rank;
+    return -1;
 }
 
 void print_state(States *game) {
@@ -279,28 +303,41 @@ uint32_t evaluate_7cards(const int cards[7]) {
     return score;
 }
 
-void calculate_odds(uint64_t base_deck, const int known_cards[], int position) {
+static uint32_t evaluate_player(const int hand[2], const int board[5]) {
+    int cards[7] = {hand[0], hand[1], board[0], board[1], board[2], board[3], board[4]};
+    return evaluate_7cards(cards);
+}
+
+// cards starts with the player's hand, followed by any known community cards.
+// On invalid input, return false and leave the caller's result unchanged.
+bool calculate_odds(const char *cards[], int position, int player_count, Odds *odds) {
+    if (!cards || !odds || player_count < 2 || player_count > MAX_PLAYERS) return false;
+    if (position != HAND_PREFLOP && (position < FLOP || position > RIVER)) return false;
+
+    uint64_t deck = FULL_DECK;
+    int known_cards[7];
+    for (int i = 0; i < position; i++) {
+        int index = card_to_index(cards[i]);
+        if (index < 0 || !(deck & (1ULL << index))) return false;
+        known_cards[i] = index;
+        deck &= ~(1ULL << index);
+    }
+
     int remaining[52];
     int rem_count = 0;
 
     // initialize remaining cards
     for (int i = 0; i < 52; i++) {
-        if (base_deck & (1ULL << i)) {
+        if (deck & (1ULL << i)) {
             remaining[rem_count++] = i;
         }
     }
 
-    int cards_needed = (7 - position) + 2; // unknown cards for hero + 2 for opponent !!!!!!!!!!!!!!!!!!!!! 
+    const int cards_needed = (7 - position) + 2 * (player_count - 1);
+    int board[5];
     int wins = 0, ties = 0, losses = 0;
-
-    int hero_7[7];
-    int opp_7[7];
-
-    for (int i = 0; i < position; i++) {
-        hero_7[i] = known_cards[i];
-        if (i >= 2) {
-            opp_7[i] = known_cards[i]; // flop, turn, river are shared
-        }
+    for (int i = 2; i < position; i++) {
+        board[i - 2] = known_cards[i];
     }
 
     for (int sim = 0; sim < SIMULATIONS; sim++) {
@@ -313,32 +350,32 @@ void calculate_odds(uint64_t base_deck, const int known_cards[], int position) {
         }
 
         int idx = 0;
-        // Deal unknown cards to hero
-        for (int b = position; b < 7; b++) {
-            int card = remaining[idx++];
-            hero_7[b] = card;
-            opp_7[b] = card;
+        // Complete the shared board once, then deal two distinct cards per opponent.
+        for (int b = position - 2; b < 5; b++) {
+            board[b] = remaining[idx++];
         }
 
-        // Deal two unknown cards to opponent
-        opp_7[0] = remaining[idx++];
-        opp_7[1] = remaining[idx++];
+        uint32_t hero_score = evaluate_player(known_cards, board);
+        uint32_t best_opponent = 0;
+        for (int p = 1; p < player_count; p++) {
+            uint32_t score = evaluate_player(&remaining[idx], board);
+            idx += 2;
+            if (score > best_opponent) best_opponent = score;
+            if (best_opponent > hero_score) break;
+        }
 
-        uint32_t hero_score = evaluate_7cards(hero_7);
-        uint32_t opp_score = evaluate_7cards(opp_7);
-
-        if (hero_score > opp_score) {
+        if (hero_score > best_opponent) {
             wins++;
-        } else if (hero_score == opp_score) {
+        } else if (hero_score == best_opponent) {
             ties++;
         } else {
             losses++;
         }
     }
 
-    printf("Odds (%d sims): Win: %.2f%% | Tie: %.2f%% | Lose: %.2f%%\n", SIMULATIONS,
-           (wins / (double)SIMULATIONS) * 100.0,
-           (ties / (double)SIMULATIONS) * 100.0,
-           (losses / (double)SIMULATIONS) * 100.0);
-
+    odds->win = wins / (double)SIMULATIONS;
+    odds->tie = ties / (double)SIMULATIONS;
+    odds->loss = losses / (double)SIMULATIONS;
+    // printf("Win: %.4f, Tie: %.4f, Loss: %.4f\n", odds->win, odds->tie, odds->loss);
+    return true;
 }
