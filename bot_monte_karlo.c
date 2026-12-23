@@ -1,4 +1,3 @@
-#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -24,6 +23,7 @@ typedef struct {
     double win;
     double tie;
     double loss;
+    double total_for_win;  
 } Odds;
 
 #define FULL_DECK ((1ULL << 52) - 1)
@@ -34,7 +34,8 @@ typedef struct {
 #define TEMP_UP 0.05
 #define ITERATIONS 100
 
-#define START_STATE { \
+
+#define monte_karlo_STATE { \
     .flop  = { "??", "??", "??" }, \
     .turn  = "??", \
     .river = "??", \
@@ -55,61 +56,61 @@ void print_state(States *game);
 int card_to_index(const char *card);
 bool calculate_odds(const char *cards[], int position, int player_count, Odds *odds); // Было void
 uint32_t evaluate_7cards(const int cards[7]);
-double start(const char *cards[], int position);
+double monte_karlo(const char *cards[], int position, int player_count);
 
 
 
-int main(void) {
-    srand((unsigned int)time(NULL));
+// int main(void) {
+//     srand((unsigned int)time(NULL));
+// 
+//     int deck_indices[52];
+//     for (int c = 0; c < 52; c++) {
+//         deck_indices[c] = c;
+//     }
+// 
+//     const int stage_counts[4] = {HAND_PREFLOP, FLOP, TURN, RIVER}; // Stages: 2, 5, 6, 7 cards
+// 
+//     for (int i = 0; i < ITERATIONS; i++) {
+//         printf("\n Iteration: %d \n", i + 1);
+// 
+//         int position = stage_counts[rand() % 4];
+// 
+//         // Shuffle cards
+//         const char *cards[7];
+//         for (int j = 0; j < position; j++) {
+//             int r = j + rand() % (52 - j);
+//             int temp = deck_indices[j];
+//             deck_indices[j] = deck_indices[r];
+//             deck_indices[r] = temp;
+// 
+//             cards[j] = DECK[deck_indices[j]];
+//         }
+// 
+//         printf("Stage (%d cards): ", position);
+//         for (int j = 0; j < position; j++) {
+//             printf("%s ", cards[j]);
+//         }
+//         printf("\t");
+// 
+//         double win_rate = monte_karlo(cards, position, PLAYER_COUNT);
+//         // printf("Win probability: %.2f%%\n", win_rate * 100.0);
+// 
+//         if (win_rate < (1.0/PLAYER_COUNT)-TEMP_DOWN) {
+//             printf("Folt. %lf \n", win_rate);
+//         } else if (win_rate >= 0.9-TEMP_DOWN) {
+//             printf("ALL IN!!!!!!. %lf \n", win_rate);
+//         } else if (win_rate > (1.0/PLAYER_COUNT)+TEMP_UP) {
+//             printf("Raise. %lf \n", win_rate);
+//         }else {
+//             printf("Call. %lf \n", win_rate);
+//         }
+//     }
+// 
+//     return 0;
+// }
 
-    int deck_indices[52];
-    for (int c = 0; c < 52; c++) {
-        deck_indices[c] = c;
-    }
 
-    const int stage_counts[4] = {HAND_PREFLOP, FLOP, TURN, RIVER}; // Stages: 2, 5, 6, 7 cards
-
-    for (int i = 0; i < ITERATIONS; i++) {
-        printf("\n Iteration: %d \n", i + 1);
-
-        int position = stage_counts[rand() % 4];
-
-        // Shuffle cards
-        const char *cards[7];
-        for (int j = 0; j < position; j++) {
-            int r = j + rand() % (52 - j);
-            int temp = deck_indices[j];
-            deck_indices[j] = deck_indices[r];
-            deck_indices[r] = temp;
-
-            cards[j] = DECK[deck_indices[j]];
-        }
-
-        printf("Stage (%d cards): ", position);
-        for (int j = 0; j < position; j++) {
-            printf("%s ", cards[j]);
-        }
-        printf("\t");
-
-        double win_rate = start(cards, position);
-        // printf("Win probability: %.2f%%\n", win_rate * 100.0);
-
-        if (win_rate < (1.0/PLAYER_COUNT)-TEMP_DOWN) {
-            printf("Folt. %lf \n", win_rate);
-        } else if (win_rate >= 0.9-TEMP_DOWN) {
-            printf("ALL IN!!!!!!. %lf \n", win_rate);
-        } else if (win_rate > (1.0/PLAYER_COUNT)+TEMP_UP) {
-            printf("Raise. %lf \n", win_rate);
-        }else {
-            printf("Call. %lf \n", win_rate);
-        }
-    }
-
-    return 0;
-}
-
-
-double start(const char *cards[], int position) {
+double monte_karlo(const char *cards[], int position, int player_count) {
     Odds odds = {0};
     if (!calculate_odds(cards, position, PLAYER_COUNT, &odds)) {
         printf("ERROR!\n");
@@ -119,7 +120,9 @@ double start(const char *cards[], int position) {
     printf("Win: %.2f%% | Tie: %.2f%% | Loss: %.2f%%\n",
            odds.win * 100.0, odds.tie * 100.0, odds.loss * 100.0);
 
-    return odds.win;
+    odds.total_for_win = odds.win + odds.tie / player_count;
+
+    return odds.total_for_win;
 }
 
 
@@ -308,7 +311,7 @@ static uint32_t evaluate_player(const int hand[2], const int board[5]) {
     return evaluate_7cards(cards);
 }
 
-// cards starts with the player's hand, followed by any known community cards.
+// cards monte_karlos with the player's hand, followed by any known community cards.
 // On invalid input, return false and leave the caller's result unchanged.
 bool calculate_odds(const char *cards[], int position, int player_count, Odds *odds) {
     if (!cards || !odds || player_count < 2 || player_count > MAX_PLAYERS) return false;
